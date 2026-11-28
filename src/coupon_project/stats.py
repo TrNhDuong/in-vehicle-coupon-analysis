@@ -232,14 +232,25 @@ def pivot_expiration(df: pd.DataFrame, index_cols=("time",), target: str = "Y"):
     return rates, counts, long_r.merge(long_c, on=[*index_cols, "expiration"], how="left")
 
 
-def _cluster_bootstrap(data: pd.DataFrame, group_col: str, strata_cols=(), unit: str = "respondent",
-                       id_col: str = "respondent_id", target: str = "Y",
-                       n_boot: int = N_BOOT, seed: int = SEED):
+def _cluster_bootstrap(data: pd.DataFrame, group_col: str, strata_cols=(),
+                       unit: str = "respondent", id_col: str = "respondent_id",
+                       target: str = "Y", n_boot: int = N_BOOT, seed: int = SEED):
     """Tỷ lệ chấp nhận (%) đã chuẩn hóa trực tiếp theo tầng cho từng nhóm của group_col.
 
     Trả về (point, draws): point là tỷ lệ trên dữ liệu gốc (1 giá trị / nhóm),
-    draws là n_boot lần bootstrap (mỗi hàng 1 lần, mỗi cột 1 nhóm).
+    draws là n_boot lần bootstrap (mỗi hàng 1 lần, mỗi cột 1 nhóm). Lần rút nào có ô
+    (nhóm × tầng) rỗng cho NaN và bị loại khi lấy phân vị.
     """
+    # Kiểm tra đầu vào (fail-fast): NaN ở cột nhóm/tầng/id sẽ làm mã ô sai một cách âm thầm
+    if unit not in {"respondent", "row"}:
+        raise ValueError("unit chỉ nhận 'respondent' hoặc 'row'.")
+    used = [group_col, *strata_cols] + ([id_col] if unit == "respondent" else [])
+    has_nan = [c for c in used if data[c].isna().any()]
+    if data.empty or has_nan:
+        raise ValueError(f"Dữ liệu rỗng hoặc các cột {has_nan} có giá trị thiếu (NaN); "
+                         "hãy lọc trước khi bootstrap.")
+    y = validate_binary(data[target])
+
     # Bước 1: gán mỗi dòng vào một ô = (nhóm, tầng)
     group_code = data[group_col].cat.codes.to_numpy()
     n_groups = len(data[group_col].cat.categories)
@@ -250,7 +261,6 @@ def _cluster_bootstrap(data: pd.DataFrame, group_col: str, strata_cols=(), unit:
     n_strata = stratum_code.max() + 1
     cell_code = group_code * n_strata + stratum_code
     n_cells = n_groups * n_strata
-    y = data[target].to_numpy()
 
     def standardized_rates(weights: np.ndarray) -> np.ndarray:
         # Tỷ lệ nhận trong từng ô, mỗi dòng được tính "weights" lần
@@ -259,7 +269,8 @@ def _cluster_bootstrap(data: pd.DataFrame, group_col: str, strata_cols=(), unit:
         with np.errstate(invalid="ignore", divide="ignore"):  # ô rỗng -> NaN
             cell_rate = (accepted / total).reshape(n_groups, n_strata)
         # Chuẩn hóa trực tiếp: trung bình các ô, trọng số = tỷ trọng của tầng trong toàn mẫu
-        stratum_share = np.bincount(stratum_code, weights=weights, minlength=n_strata) / weights.sum()
+        stratum_weight = np.bincount(stratum_code, weights=weights, minlength=n_strata)
+        stratum_share = stratum_weight / weights.sum()
         return 100.0 * cell_rate @ stratum_share
 
     # Bước 2: bootstrap theo người: rút lại người có hoàn lại; người được rút k lần thì
@@ -276,25 +287,34 @@ def _cluster_bootstrap(data: pd.DataFrame, group_col: str, strata_cols=(), unit:
     return point, np.array(draws)
 
 
-def cluster_rates_ci(data: pd.DataFrame, group_col: str, strata_cols=(), unit: str = "respondent",
-                     id_col: str = "respondent_id", target: str = "Y",
+def cluster_rates_ci(data: pd.DataFrame, group_col: str, strata_cols=(),
+                     unit: str = "respondent", id_col: str = "respondent_id", target: str = "Y",
                      n_boot: int = N_BOOT, seed: int = SEED) -> pd.DataFrame:
-    """Tính tỷ lệ chấp nhận (%) theo nhóm kèm khoảng tin cậy 95% bootstrap theo cụm người trả lời."""
-    point, draws = _cluster_bootstrap(data, group_col, strata_cols, unit, id_col, target, n_boot, seed)
+    """Tính tỷ lệ chấp nhận (%) theo nhóm kèm CI 95% bootstrap theo cụm người trả lời.
+
+    group_col phải là Categorical; unit="row" là bản so sánh (rút lại từng dòng).
+    """
+    point, draws = _cluster_bootstrap(data, group_col, strata_cols, unit, id_col, target,
+                                      n_boot, seed)
     low, high = np.nanpercentile(draws, [2.5, 97.5], axis=0)
     return pd.DataFrame(
-        {"rate_pct": np.round(point, 2), "ci_low_pct": np.round(low, 2), "ci_high_pct": np.round(high, 2)},
+        {"rate_pct": np.round(point, 2), "ci_low_pct": np.round(low, 2),
+         "ci_high_pct": np.round(high, 2)},
         index=data[group_col].cat.categories,
     )
 
 
-def cluster_diff_ci(data: pd.DataFrame, group_col: str, group_a: str, group_b: str, strata_cols=(),
-                    unit: str = "respondent", id_col: str = "respondent_id", target: str = "Y",
-                    n_boot: int = N_BOOT, seed: int = SEED) -> dict:
-    """Tính chênh lệch chuẩn hóa group_a - group_b (pp) kèm khoảng tin cậy 95% bootstrap theo cụm người."""
+def cluster_diff_ci(data: pd.DataFrame, group_col: str, group_a: str, group_b: str,
+                    strata_cols=(), unit: str = "respondent", id_col: str = "respondent_id",
+                    target: str = "Y", n_boot: int = N_BOOT, seed: int = SEED) -> dict:
+    """Tính chênh lệch chuẩn hóa group_a - group_b (pp) kèm CI 95% bootstrap theo cụm người.
+
+    Kết quả làm tròn 1 chữ số thập phân; empty_strata_draws = số lần rút có ô rỗng (bị loại).
+    """
     cats = list(data[group_col].cat.categories)
     a, b = cats.index(group_a), cats.index(group_b)
-    point, draws = _cluster_bootstrap(data, group_col, strata_cols, unit, id_col, target, n_boot, seed)
+    point, draws = _cluster_bootstrap(data, group_col, strata_cols, unit, id_col, target,
+                                      n_boot, seed)
     diff_draws = draws[:, a] - draws[:, b]
     low, high = np.nanpercentile(diff_draws, [2.5, 97.5])
     return {
