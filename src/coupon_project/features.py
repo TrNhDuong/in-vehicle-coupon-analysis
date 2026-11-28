@@ -53,10 +53,12 @@ def add_travel_time_band(df: pd.DataFrame, col_name: str = "travel_time_band") -
 
 
 def matched_frequency(df: pd.DataFrame) -> pd.Series:
-    """Ánh xạ mỗi loại coupon sang đúng cột tần suất thói quen tương ứng (giữ nguyên giá trị thiếu)."""
-    unknown = set(df["coupon"].dropna()) - set(COUPON_FREQUENCY)
-    if unknown or df["coupon"].isna().any():
-        raise ValueError(f"Nhãn coupon bị thiếu hoặc không hợp lệ: {sorted(unknown)}")
+    """Ánh xạ mỗi loại coupon sang đúng cột tần suất thói quen tương ứng (giữ nguyên ô thiếu)."""
+    if df["coupon"].isna().any():
+        raise ValueError("Cột coupon có giá trị thiếu (NaN).")
+    unknown = set(df["coupon"]) - set(COUPON_FREQUENCY)
+    if unknown:
+        raise ValueError(f"Nhãn coupon không hợp lệ: {sorted(unknown)}")
 
     res = pd.Series(pd.NA, index=df.index, dtype="string", name="matched_frequency")
     for coupon, col in COUPON_FREQUENCY.items():
