@@ -6,6 +6,13 @@ TRAVEL_BAND_ORDER = ["5-<15 min", "15-<25 min", ">=25 min"]
 TIME_ORDER = ["7AM", "10AM", "2PM", "6PM", "10PM"]
 EXPIRATION_ORDER = ["2h", "1d"]
 FREQUENCIES = ["never", "less1", "1~3", "4~8", "gt8"]
+# age và income là mã nhóm/khoảng (không ép sang số); thứ tự tăng dần theo đúng nhãn trong CSV
+AGE_ORDER = ["below21", "21", "26", "31", "36", "41", "46", "50plus"]
+INCOME_ORDER = [
+    "Less than $12500", "$12500 - $24999", "$25000 - $37499", "$37500 - $49999",
+    "$50000 - $62499", "$62500 - $74999", "$75000 - $87499", "$87500 - $99999",
+    "$100000 or More",
+]
 
 # Bảng ánh xạ từ nhãn coupon trong CSV sang đúng cột thói quen đi quán tương ứng
 COUPON_FREQUENCY = {
